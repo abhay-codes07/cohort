@@ -6,11 +6,14 @@
   cut.py status                            print each live node's counters
   cut.py teardown                          remove everything setup and run made
 
-Modes (all on stock virtax, through the public CLI):
+Modes on stock virtax, through the public CLI:
   one-by-one   capture a member, wait for its point, then the next: the loop a script would write
   sequential   send the captures one after another without waiting, while all members run
   parallel     send every capture at once while all members run
   pause-all    pause every member, capture every member, wait for the points, resume every member
+
+Mode on the fork (rules 16):
+  together     one `vx machine capture-together`: the cluster applies it whole, the worker holds them all
 
 A cut is consistent when, for every ordered pair (i, j), the point of j has not
 received more frames from i than the point of i had decided to send to j.
@@ -138,6 +141,11 @@ def take(s, mode, label):
         each(lambda p: vx("point", "wait", p["point"]), pts)
         t["ready_s"] = time.monotonic() - t0
         each(lambda m: vx("machine", "resume", m["id"], "--wait"), ms)
+    elif mode == "together":
+        got, dt = vxj("machine", "capture-together", *[m["id"] for m in ms], "--name", label)
+        by = {p["of"]: p for p in got}
+        pts = [{"member": m["name"], "point": by[m["id"]]["id"], "disk": by[m["id"]]["disks"][0]["disk"],
+                "call_s": dt} for m in ms]
     else:
         sys.exit(f"unknown mode {mode}")
     t["calls_s"] = time.monotonic() - t0

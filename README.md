@@ -1,6 +1,7 @@
 # cohort: capture several virtax machines at one instant
 
-**Status: work in progress.** Sections marked *not yet measured* have no result behind them.
+**Status: work in progress.** The fork builds, a single-node cluster runs it at rules 16, and
+`vx machine capture-together` works end to end. Sections marked *not yet measured* have no result behind them.
 
 virtax captures a point of one machine: its memory and disks at one instant. A system is usually more than one
 machine. Capture a database and its replica one after the other and the two points disagree: the replica's point
@@ -20,7 +21,7 @@ This entry adds a group capture to virtax's core, and the test rig that shows wh
    change that the cluster applies whole or not at all. The worker holds every machine still before it resumes
    any. The points become ready in one change, and if one can never become ready none does.
 2. The evidence is the oracle's output: stock one-by-one captures are inconsistent every time; the group capture
-   is *not yet measured*.
+   was consistent in 3 of 3 cuts (a small sample, on one laptop).
 3. The honest caveat is in [What stock virtax already does](#what-stock-virtax-already-does): pausing every
    machine through the public API, capturing, and resuming also gives a consistent cut. What the core change
    adds is in that section too.
@@ -56,7 +57,7 @@ virtualization, so every time below is far slower than on a real server). Three 
 | sequential: captures sent back to back, no wait | 4 | 4 | 0 |
 | parallel: captures sent at once | 4 | 4 | 0 |
 | pause-all: pause all, capture all, wait, resume all | 4 | 4 | 0 |
-| `capture-together` (the fork) | *not yet measured* | | |
+| `capture-together` (the fork, rules 16) | 3 | 3 | 0 |
 
 The sequential and parallel rows pass by accident, not by design. On this slow host each capture holds its
 machine still for 0.2 to 1.6 s, and the calls return in under 0.15 s, so every machine happened to be still
@@ -75,10 +76,13 @@ things:
   none is, the points become ready together, and one that fails fails the rest.
 - **No caller to die.** With pause-all, a caller that dies after pausing leaves the group paused until someone
   resumes it. With `CaptureTogether` the worker holds and resumes the machines itself, and a wait that is not met
-  ends in a bounded time (10 s) with every machine resumed. *Not yet measured*: `oracle/cut.py abandon`.
+  ends in a bounded time (10 s) with every machine resumed. Measured for pause-all with `oracle/cut.py abandon`:
+  20 s after the caller stopped, 3 of 3 machines were still paused. *Not yet measured*: the same for a
+  `capture-together` whose member never arrives.
 - **Nobody is held for a machine that is not ready.** The worker's work for each machine first waits, machine
   untouched, until the work for every other machine is ready to hold its own; only then is any machine paused.
-  *Not yet measured*: the hold time against pause-all.
+  In 9 member captures the wait at the *held* meeting, which is what the group adds to one machine's hold, was
+  0.04 to 51 ms (worker log, `waited_us`). *Not yet measured*: the whole hold against pause-all.
 
 ## How it works
 

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build virtax's control, worker and CLI from source on Ubuntu 24.04.
+# Build virtax's control, worker, ingress and CLI from source on Ubuntu 24.04.
 # usage: build.sh [SOURCE_DIR=~/virtax-src]     (a checkout of the fork; cloned at v0.1.27 if absent)
 set -euo pipefail
 SRC=${1:-$HOME/virtax-src}
@@ -18,6 +18,6 @@ if [ "${LIGHT:-1}" = 1 ]; then
   export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
 fi
 time VIRTAX_RELEASE=${VIRTAX_RELEASE:-0.1.27} VIRTAX_COMMIT=$(git rev-parse HEAD) cargo build --release --locked -j${JOBS:-2} \
-  --package virtax-control --package virtax-worker --package virtax-cli
-ls -la target/release/virtax-control target/release/virtax-worker target/release/vx
+  --package virtax-control --package virtax-worker --package virtax-ingress --package virtax-cli
+ls -la target/release/virtax-control target/release/virtax-worker target/release/virtax-ingress target/release/vx
 target/release/virtax-control applies
