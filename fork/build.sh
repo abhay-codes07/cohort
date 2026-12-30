@@ -12,7 +12,12 @@ if [ ! -f "$HOME/.virtax-setup-done" ]; then
   ./setup --release --without-go-modules
   touch "$HOME/.virtax-setup-done"
 fi
-time VIRTAX_RELEASE=${VIRTAX_RELEASE:-0.1.27} VIRTAX_COMMIT=$(git rev-parse HEAD) cargo build --release --locked \
+# A release build as upstream makes it (fat LTO, one codegen unit) needs more memory than a 16 GB laptop has
+# to spare beside a running cluster: LIGHT=1 turns both off. The programs behave the same and are larger.
+if [ "${LIGHT:-1}" = 1 ]; then
+  export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
+fi
+time VIRTAX_RELEASE=${VIRTAX_RELEASE:-0.1.27} VIRTAX_COMMIT=$(git rev-parse HEAD) cargo build --release --locked -j${JOBS:-2} \
   --package virtax-control --package virtax-worker --package virtax-cli
 ls -la target/release/virtax-control target/release/virtax-worker target/release/vx
 target/release/virtax-control applies
