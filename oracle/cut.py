@@ -248,6 +248,59 @@ def abandon(a):
     each(lambda m: vx("machine", "resume", m["id"], "--wait", check=False), s["members"])
 
 
+def broken(a):
+    """A capture-together while one of its machines is force-stopped, the stop sent at several moments
+    around the ask: is the outcome all or nothing every time, and is any machine left held?"""
+    import threading
+    s = load()
+    ms = s["members"]
+    for delay in a.delays:
+        first = vxj("machine", "get", ms[0]["id"])[0]
+        if (first["phase"], first["wanted"]) != ("running", "running"):
+            vx("machine", "stop", ms[0]["id"], "--force", "--wait", check=False)
+            vx("machine", "start", ms[0]["id"], "--wait")
+            time.sleep(4)
+        killer = threading.Timer(max(delay, 0) / 1000, lambda: vx("machine", "stop", ms[0]["id"], "--force", check=False))
+        if delay < 0:
+            vx("machine", "stop", ms[0]["id"], "--force", check=False)
+        else:
+            killer.start()
+        t0 = time.monotonic()
+        try:
+            got, _ = vxj("machine", "capture-together", *[m["id"] for m in ms], "--name", f"{s['tag']}-broken")
+        except VxError as e:
+            killer.cancel()
+            pts = vxj("point", "list")[0]["points"]
+            made = [p for p in pts if p.get("name") == f"{s['tag']}-broken" and p["id"] not in s["points"]]
+            print(json.dumps({"stop_at_ms": delay, "ask": "refused", "why": str(e)[-160:].strip(),
+                              "points_made": len(made), "all_or_nothing": not made}), flush=True)
+            continue
+        killer.join()
+        ids = [p["id"] for p in got]
+        s["points"] += ids
+        save(s)
+        seen, pts = None, []
+        while time.monotonic() - t0 < a.watch:
+            pts = each(lambda i: vxj("point", "get", i)[0], ids)
+            seen = [("ready" if p.get("ready") else "failed" if p.get("failed") else "waiting") for p in pts]
+            if "waiting" not in seen:
+                break
+            time.sleep(0.5)
+        settled = round(time.monotonic() - t0, 1)
+        time.sleep(1)
+        phases = each(lambda m: vxj("machine", "get", m["id"])[0]["phase"], ms)
+        alive = []
+        for m in ms[1:]:
+            try:
+                alive.append(node_state(m["id"])["frozen"] is False)
+            except (VxError, ValueError):
+                alive.append(False)
+        print(json.dumps({"stop_at_ms": delay, "ask": "taken", "points": seen,
+                          "all_or_nothing": len(set(seen)) == 1 and "waiting" not in seen, "settled_s": settled,
+                          "why": sorted({p.get("failed") for p in pts if p.get("failed")}),
+                          "others": phases[1:], "others_answering": all(alive)}), flush=True)
+
+
 def status(_):
     for m in load()["members"]:
         print(json.dumps(node_state(m["id"])))
@@ -267,6 +320,8 @@ if __name__ == "__main__":
     p.add_argument("--keep", action="store_true"); p.add_argument("--out"); p.set_defaults(f=run)
     p = sub.add_parser("abandon"); p.add_argument("--after", choices=["pause", "capture"], default="capture")
     p.add_argument("--watch", type=float, default=30); p.set_defaults(f=abandon)
+    p = sub.add_parser("broken"); p.add_argument("--watch", type=float, default=40)
+    p.add_argument("--delays", type=int, nargs="+", default=[0, 15, 40, 80, 150, 300, -1]); p.set_defaults(f=broken)
     sub.add_parser("status").set_defaults(f=status)
     sub.add_parser("teardown").set_defaults(f=teardown)
     a = ap.parse_args()

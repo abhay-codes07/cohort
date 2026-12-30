@@ -65,6 +65,21 @@ while the others were captured. Nothing in stock virtax makes that so: on a serv
 machine for tens of milliseconds, or with more machines than fit in that window, the holds stop overlapping.
 *Not yet measured*: the group size at which these rows start to fail.
 
+### A member stopped in the middle
+
+`oracle/cut.py broken` asks for a group capture of three machines and force-stops one of them at a chosen moment
+around the ask. Seven runs, one per moment:
+
+| Stop sent | What the cluster did | Points made | Points ready | Points failed | Other two machines |
+|---|---|---|---|---|---|
+| before the ask, and at 0 ms | refused the whole change | 0 | 0 | 0 | running |
+| 15, 40 and 150 ms after | took it, then failed all three within 2.8 s | 3 | 0 | 3 | running, answering |
+| 80 and 300 ms after | took it; all three ready within 3.6 s | 3 | 3 | 0 | running, answering |
+
+In no run were some points ready and others not, and in no run was a machine left paused. The stopped machine's
+point failed with virtax's own reason ("its machine stopped before the point's state was kept"); the other two
+failed with "a point captured together with it failed or was removed before they were ready".
+
 ## What stock virtax already does
 
 A caller can pause every machine, capture every machine, wait, and resume every machine. That cut is consistent
