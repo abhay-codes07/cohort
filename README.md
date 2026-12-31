@@ -236,7 +236,7 @@ Tests in the fork:
 | The change: all-or-nothing, ready together, fail together, the worker's word, refusal below rules 16 | 13 |
 | The fork against stock 0.1.27, change by change, on two logs of about 3,800 changes at rules 15, then the raise to 16 | 3 |
 | The worker's meeting: nobody goes on before all came, one outcome for all, the bounded wait, a work dropped mid-wait, a wait ended by the cluster, a work that comes after the meeting ended | 7 |
-| Mutants: the new code broken on purpose, one promise at a time (`fork/mutants.py`, run on a GitHub runner, `results/mutants.jsonl`) | 18 made, 16 caught by the tests. One of them found a gap in the worker's tests, closed by a seventh test. The two not caught, `ready-alone-2` and `apart-of-a-ready-point`, each remove a second guard that no test reaches |
+| Mutants: the new code broken on purpose, one promise at a time (`fork/mutants.py`, run on a GitHub runner, `fork/mutants-results.jsonl`) | 18 made, 16 caught by the tests. One of them found a gap in the worker's tests, closed by a seventh test. The two not caught, `ready-alone-2` and `apart-of-a-ready-point`, each remove a second guard that no test reaches |
 | virtax's own cluster suite on the fork | upstream's: 1,275 of 1,276 library tests passed on the full run; the one that failed, a limit on reads when points settle, was fixed and passes |
 
 The second row is what makes the fork safe to roll out node by node: below the raise it leaves, after every
