@@ -1,0 +1,20 @@
+name: check
+on: [push, pull_request]
+
+permissions: {}
+
+jobs:
+  oracle:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The oracle's rule, on hand-made counters
+        run: python3 -m unittest discover -s oracle -v
+      - name: Every verdict in results/ worked out again from the counters read from the points
+        run: python3 oracle/verify.py
+      - name: Every script parses
+        run: |
+          python3 -m py_compile oracle/*.py workload/*.py fork/*.py
+          for f in oracle/*.sh fork/*.sh; do bash -n "$f"; done
