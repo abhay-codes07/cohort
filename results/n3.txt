@@ -1,0 +1,11 @@
+| mode | cuts | consistent | not judged | orphan frames per inconsistent cut | frames in flight at the cut (min / median / max) | worker pause ms (min / median / max) | caller-visible hold ms (min / median / max) | workload's longest silence ms (min / median / max) | all paused at once for ms (min / median / max) | cuts where a machine ran again before another was paused | frames a second per stream (median) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| together | 200 | 200 | 0 | - | 1 / 6 / 39 | 13 / 50 / 222 | - | 128 / 684 / 2983 | 13 / 40 / 165 | 0 of 200 | 448 |
+| parallel | 100 | 100 | 0 | - | 3 / 12 / 80 | 13 / 60 / 1318 | - | 200 / 788 / 3417 | -34 / 28 / 76 | 5 of 100 | 436 |
+| pause-all | 60 | 60 | 0 | - | 2 / 8 / 67 | - | 680 / 1202 / 1852 | 193 / 736 / 2125 | - | - | 450 |
+| one-by-one | 40 | 0 | 0 | 113 to 574 | 470 / 950 / 1605 | 13 / 48 / 404 | - | 208 / 613 / 1667 | -4691 / -3423 / -2252 | 40 of 40 | 454 |
+| staggered 25 ms | 20 | 18 | 0 | 1 to 4 | 10 / 57 / 216 | 30 / 235 / 1181 | - | 186 / 886 / 2510 | -1405 / -53 / 30 | 12 of 20 | 456 |
+| staggered 50 ms | 20 | 18 | 0 | 1 to 2 | 17 / 144 / 416 | 16 / 411 / 1625 | - | 287 / 883 / 2744 | -1188 / -584 / 4 | 19 of 20 | 474 |
+| staggered 100 ms | 20 | 16 | 0 | 1 to 113 | 129 / 237 / 482 | 22 / 253 / 1188 | - | 278 / 778 / 2435 | -1336 / -887 / -483 | 20 of 20 | 466 |
+| staggered 250 ms | 20 | 14 | 0 | 1 to 30 | 172 / 268 / 408 | 13 / 257 / 1224 | - | 227 / 740 / 3415 | -1386 / -1027 / -595 | 20 of 20 | 468 |
+| staggered 500 ms | 20 | 3 | 0 | 4 to 120 | 213 / 400 / 721 | 20 / 172 / 1021 | - | 202 / 816 / 2474 | -2473 / -1513 / -1192 | 20 of 20 | 461 |

@@ -1,0 +1,6 @@
+| mode | cuts | consistent | not judged | orphan frames per inconsistent cut | frames in flight at the cut (min / median / max) | worker pause ms (min / median / max) | caller-visible hold ms (min / median / max) | workload's longest silence ms (min / median / max) | all paused at once for ms (min / median / max) | cuts where a machine ran again before another was paused | frames a second per stream (median) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| together | 20 | 20 | 0 | - | 5 / 8 / 12 | 22 / 76 / 853 | - | 261 / 1321 / 3831 | 21 / 51 / 93 | 0 of 20 | 245 |
+| pause-all | 20 | 20 | 0 | - | 6 / 11 / 17 | - | 1099 / 1395 / 2195 | 397 / 1318 / 3174 | - | - | 228 |
+| parallel | 20 | 20 | 0 | - | 7 / 20 / 40 | 15 / 105 / 1160 | - | 349 / 1582 / 4431 | 11 / 32 / 209 | 0 of 19 | 236 |
+| one-by-one | 20 | 0 | 0 | 499 to 965 | 1251 / 1565 / 2110 | 13 / 92 / 627 | - | 307 / 911 / 2103 | -7651 / -6587 / -5002 | 20 of 20 | 239 |
