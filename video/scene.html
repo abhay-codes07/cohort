@@ -1,0 +1,255 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:#05070d;overflow:hidden}canvas{display:block}</style></head>
+<body><canvas id="c" width="1920" height="1080"></canvas>
+<script>
+// The film, one frame at a time: render(T) draws the picture at T seconds, the same every time.
+// A small 3D world (boxes, a floor, lights that travel) seen by a camera that moves, with the words on top.
+// The scenes' lengths are those of the spoken lines (narration.json); events() lists the sounds.
+const W = 1920, H = 1080, PAD = 0.75;
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const glow = document.createElement('canvas'); glow.width = W / 4; glow.height = H / 4; const gg = glow.getContext('2d');
+const C = {ink: '#f4f6fb', dim: '#97a3bb', line: '#263149', blue: '#4c9df0', ice: '#b4dbff', orange: '#ff8f4d', green: '#45e07a', red: '#ff5e5c', yellow: '#ffc94d'};
+const RGB = {blue: [76, 157, 240], ice: [180, 219, 255], orange: [255, 143, 77], green: [69, 224, 122], red: [255, 94, 92], yellow: [255, 201, 77], body: [46, 62, 108], white: [255, 255, 255]};
+const SANS = '"Segoe UI",system-ui,Helvetica,Arial,sans-serif', MONO = 'Consolas,"Cascadia Mono",monospace';
+let SC = [], TOTAL = 0;
+function setup(n) { let t = 0.5; SC = n.map(s => { const o = {...s, start: t}; t += s.dur + PAD; return o; }); TOTAL = t + 1.0; return TOTAL; }
+
+// ---- numbers
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x)), lerp = (a, b, p) => a + (b - a) * p;
+const ease = p => { p = clamp(p); return p < .5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2; };
+const out = p => 1 - Math.pow(1 - clamp(p), 3), outQ = p => 1 - Math.pow(1 - clamp(p), 5);
+const back = p => { p = clamp(p); const c = 1.70158; return 1 + (c + 1) * Math.pow(p - 1, 3) + c * Math.pow(p - 1, 2); };
+const span = (t, a, d) => clamp((t - a) / d);
+const rnd = k => { const x = Math.sin(k * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+function cue(s, phrase, shift = 0) { const i = s.text.indexOf(phrase); if (i < 0) throw new Error('no phrase: ' + phrase); return s.dur * (i / s.text.length) * 0.985 + shift; }
+const rgb = (c, k = 1, a = 1) => `rgba(${Math.min(255, c[0] * k) | 0},${Math.min(255, c[1] * k) | 0},${Math.min(255, c[2] * k) | 0},${a})`;
+const mix = (a, b, p) => [lerp(a[0], b[0], p), lerp(a[1], b[1], p), lerp(a[2], b[2], p)];
+
+// ---- the camera and the world
+const add = (a, b, s = 1) => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s], sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm = a => { const l = Math.hypot(...a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const LIGHT = norm([.35, .9, .55]);
+let CAM;
+function setCam(pos, tgt, fov = 40) { const f = norm(sub(tgt, pos)), r = norm(cross(f, [0, 1, 0])), u = cross(r, f); CAM = {pos, f, r, u, k: (H / 2) / Math.tan(fov * Math.PI / 360)}; }
+function orbit(tgt, R, ang, h, fov) { setCam([tgt[0] + R * Math.sin(ang), h, tgt[2] + R * Math.cos(ang)], tgt, fov); }
+function P(p) { const d = sub(p, CAM.pos), z = dot(d, CAM.f); if (z < .3) return null; const s = CAM.k / z; return [W / 2 + dot(d, CAM.r) * s, H / 2 - dot(d, CAM.u) * s, z, s]; }
+function poly(pts, fill, stroke, lw = 2) { const q = pts.map(P); if (q.some(x => !x)) return; g.beginPath(); q.forEach((x, i) => i ? g.lineTo(x[0], x[1]) : g.moveTo(x[0], x[1])); g.closePath(); if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = lw; g.lineJoin = 'round'; g.stroke(); } }
+function seg(a, b, color, lw = 2) { const p = P(a), q = P(b); if (!p || !q) return; g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); g.strokeStyle = color; g.lineWidth = lw; g.lineCap = 'round'; g.stroke(); }
+function box(c, w, h, d, col, o = {}) {                 // c: the middle of its foot
+  const x0 = c[0] - w / 2, x1 = c[0] + w / 2, y0 = c[1], y1 = c[1] + h, z0 = c[2] - d / 2, z1 = c[2] + d / 2;
+  const F = [[[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1], [0, 1, 0]], [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [0, 0, 1]], [[x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [0, 0, -1]],
+             [[x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [1, 0, 0]], [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [-1, 0, 0]]];
+  g.save(); g.globalAlpha *= o.a ?? 1;
+  for (const f of F) { const n = f[4], mid = [(f[0][0] + f[2][0]) / 2, (f[0][1] + f[2][1]) / 2, (f[0][2] + f[2][2]) / 2]; if (dot(n, sub(CAM.pos, mid)) <= 0) continue;
+    const k = o.flat ? 1 : .42 + .7 * Math.max(0, dot(n, LIGHT)); poly(f.slice(0, 4), rgb(col, k), o.edge || rgb(col, k * 1.25), o.lw || 1.5); }
+  g.restore();
+}
+function disc(c, r, fill, stroke, lw = 3, n = 56) { const pts = []; for (let k = 0; k < n; k++) pts.push([c[0] + r * Math.cos(k / n * 6.2832), c[1], c[2] + r * Math.sin(k / n * 6.2832)]); poly(pts, fill, stroke, lw); }
+function orb(p, r, col, a = 1) { const q = P(p); if (!q) return; const R = Math.max(r * q[3], 1.5); g.save(); g.globalCompositeOperation = 'lighter'; const gr = g.createRadialGradient(q[0], q[1], 0, q[0], q[1], R * 3.2); gr.addColorStop(0, rgb(col, 1.25, a)); gr.addColorStop(.28, rgb(col, 1, .55 * a)); gr.addColorStop(1, rgb(col, 1, 0)); g.fillStyle = gr; g.beginPath(); g.arc(q[0], q[1], R * 3.2, 0, 7); g.fill(); g.restore(); }
+const arc = (a, b, u, h) => [lerp(a[0], b[0], u), lerp(a[1], b[1], u) + Math.sin(u * Math.PI) * h, lerp(a[2], b[2], u)];
+function label(p, str, size, color, o = {}) { const q = P(p); if (!q) return; text(str, q[0], q[1], clamp(size * q[3] / 100, 12, 90), color, o); }
+function floor(tint, a = 1) {
+  const sky = g.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, '#04060c'); sky.addColorStop(.55, '#0a1020'); sky.addColorStop(1, '#0d1528'); g.fillStyle = sky; g.fillRect(0, 0, W, H);
+  g.save(); g.globalAlpha = a;
+  for (let k = -14; k <= 14; k++) { const al = .22 * (1 - Math.abs(k) / 15); seg([k, 0, -14], [k, 0, 14], `rgba(90,120,180,${al})`, 1.2); seg([-14, 0, k], [14, 0, k], `rgba(90,120,180,${al})`, 1.2); }
+  disc([0, .01, 0], 5.2, rgb(tint, 1, .07)); disc([0, .01, 0], 3.0, rgb(tint, 1, .07)); g.restore();
+}
+const M = [[-2.7, 0, .9], [0, 0, -1.5], [2.7, 0, .9]], NAMES = ['n0', 'n1', 'n2'], TOP = 1.7;
+// a machine of the world. f: frozen 0..1; o.dead; o.ghost (its saved copy, a shape of light)
+function machine(i, T, f = 0, o = {}) {
+  const c = add(M[i], [0, o.lift || 0, 0]), body = o.dead ? [70, 30, 34] : mix(RGB.body, [96, 132, 178], f), acc = o.dead ? RGB.red : f > .5 ? RGB.ice : (o.acc || RGB.blue);
+  if (o.ghost) { g.save(); g.globalAlpha *= o.ghost; box(c, 1.3, TOP, 1.3, RGB.ice, {a: .16, edge: rgb(RGB.ice, 1, .9), lw: 2}); g.restore(); return; }
+  disc([M[i][0], .012, M[i][2]], 1.25, 'rgba(0,0,0,.45)');
+  box(c, 1.3, TOP, 1.3, body);
+  for (let k = 0; k < 3; k++) box(add(c, [0, .34 + k * .38, 0]), 1.34, .07, 1.34, acc, {flat: 1, a: o.dead ? .5 : (f > .5 ? .55 : .55 + .45 * Math.sin(T * 5 + k * 1.3 + i))});
+  box(add(c, [0, TOP, 0]), .9, .05, .9, acc, {flat: 1, a: f > .5 ? .6 : .9});
+  if (f > 0) { g.save(); g.globalAlpha *= f; box(add(c, [0, -.02, 0]), 1.62, TOP + .2, 1.62, RGB.ice, {a: .2, edge: rgb(RGB.white, 1, .85), lw: 2.2}); g.restore(); }
+  orb(add(c, [0, TOP + .1, 0]), .1, acc, o.dead ? .5 : .9);
+  label(add(c, [0, TOP + .62, 0]), NAMES[i], 46, f > .5 ? C.ice : C.ink, {weight: 700});
+}
+function order() { return [0, 1, 2].sort((a, b) => Math.hypot(...sub(M[b], CAM.pos)) - Math.hypot(...sub(M[a], CAM.pos))); }
+function traffic(ft, a = 1) {                            // the messages in the air; ft is their clock, which stops when all are frozen
+  if (a <= 0) return;
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) { if (i === j) continue; const A = add(M[i], [0, TOP * .7, 0]), B = add(M[j], [0, TOP * .7, 0]);
+    for (let k = 0; k < 4; k++) { const u = ((ft * .42 + k / 4 + i * .17 + j * .31) % 1 + 1) % 1; const p = arc(A, B, u, i < j ? 1.5 : .7); orb(p, .075, i < j ? RGB.orange : RGB.yellow, a * Math.sin(u * Math.PI) ** .5);
+      for (let q = 1; q < 5; q++) { const v = u - q * .02; if (v > 0) orb(arc(A, B, v, i < j ? 1.5 : .7), .05, i < j ? RGB.orange : RGB.yellow, a * .22 * (1 - q / 5)); } } }
+}
+function shock(c, p, col) { if (p <= 0 || p >= 1) return; disc([c[0], .03, c[2]], .5 + p * 7, null, rgb(col, 1, (1 - p) * .9), 5 * (1 - p) + 1); }
+function snow(T, a) { if (a <= 0) return; for (let k = 0; k < 70; k++) { const p = [(rnd(k) - .5) * 9, .2 + rnd(k + 9) * 3.2 + Math.sin(T * .3 + k) * .03, (rnd(k + 5) - .5) * 7]; orb(p, .02, RGB.ice, a * (.3 + .7 * rnd(k + 2))); } }
+
+// ---- the words
+function text(str, x, y, size, color = C.ink, o = {}) { g.save(); g.globalAlpha *= o.a ?? 1; g.font = `${o.weight || 500} ${size}px ${o.font || SANS}`; g.textAlign = o.align || 'center'; g.textBaseline = o.base || 'middle'; if (o.glow) { g.shadowColor = o.glow; g.shadowBlur = size * .5; } g.fillStyle = color; g.fillText(str, x, y); g.restore(); }
+function rr(x, y, w, h, r, fill, stroke, lw = 2) { g.beginPath(); g.roundRect(x, y, w, h, r); if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.lineWidth = lw; g.strokeStyle = stroke; g.stroke(); } }
+function kin(str, x, y, size, color, t, at, o = {}) {    // words that land one by one
+  if (t < at) return; g.save(); g.font = `${o.weight || 800} ${size}px ${SANS}`; const words = str.split(' '), sp = size * .3, ws = words.map(w => g.measureText(w).width), total = ws.reduce((a, b) => a + b, 0) + sp * (words.length - 1); let cx = x - total / 2;
+  const fade = o.until ? 1 - span(t, o.until, .35) : 1;
+  words.forEach((w, i) => { const p = span(t, at + i * (o.gap ?? .11), .38); if (p > 0) { g.save(); g.globalAlpha *= clamp(p * 2.2) * fade; g.translate(cx + ws[i] / 2, y + (1 - outQ(p)) * size * .45); const sc = 1 + (1 - outQ(p)) * .35; g.scale(sc, sc); text(w, 0, 0, size, color, {weight: o.weight || 800, glow: o.glow}); g.restore(); } cx += ws[i] + sp; }); g.restore();
+}
+function count(n, x, y, size, color, t, at, o = {}) { if (t < at) return; const p = span(t, at, .45); g.save(); g.translate(x, y); const sc = 1 + (1 - outQ(p)) * .6; g.scale(sc, sc); text(n, 0, 0, size, color, {weight: 800, a: clamp(p * 2) * (o.a ?? 1), glow: o.glow}); g.restore(); }
+function pill(str, x, y, col, p, size = 30) { if (p <= 0) return; g.save(); g.font = `700 ${size}px ${SANS}`; const w = g.measureText(str).width + size * 1.8; g.globalAlpha *= clamp(p * 2); g.translate(x, y); g.scale(back(p), back(p)); g.shadowColor = rgb(col, 1, .6); g.shadowBlur = 26; rr(-w / 2, -size, w, size * 2, size, rgb(col)); g.shadowBlur = 0; text(str, 0, 2, size, '#06101f', {weight: 800}); g.restore(); }
+function mark(x, y, s, ok, p) { if (p <= 0) return; g.save(); g.translate(x, y); g.scale(s * back(p), s * back(p)); g.shadowColor = ok ? C.green : C.red; g.shadowBlur = 18; g.beginPath(); g.arc(0, 0, 14, 0, 7); g.fillStyle = ok ? C.green : C.red; g.fill(); g.shadowBlur = 0; g.beginPath(); if (ok) { g.moveTo(-6, 0); g.lineTo(-1.5, 5); g.lineTo(7, -5); } else { g.moveTo(-5, -5); g.lineTo(5, 5); g.moveTo(5, -5); g.lineTo(-5, 5); } g.strokeStyle = '#06101f'; g.lineWidth = 3.4; g.lineCap = 'round'; g.lineJoin = 'round'; g.stroke(); g.restore(); }
+function glass(x, y, w, h, a = 1) { if (a <= 0) return; g.save(); g.globalAlpha *= a; g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 60; rr(x, y, w, h, 26, 'rgba(7,11,22,.86)'); g.shadowBlur = 0; rr(x, y, w, h, 26, null, 'rgba(120,150,210,.35)', 2); g.restore(); }
+function white(p) { if (p <= 0 || p >= 1) return; g.fillStyle = `rgba(255,255,255,${(1 - p) ** 2 * .9})`; g.fillRect(0, 0, W, H); }
+function polaroid(x, y, s, rot, col, side, cap, p) { if (p <= 0) return; g.save(); g.translate(x, y); g.rotate(rot); g.scale(s * back(p), s * back(p)); g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 40; rr(-170, -190, 340, 400, 12, '#f5f1e8'); g.shadowBlur = 0; const gr = g.createLinearGradient(0, -170, 0, 110); gr.addColorStop(0, '#16203a'); gr.addColorStop(1, '#0c1222'); rr(-150, -170, 300, 280, 6, gr);
+  g.fillStyle = rgb(col); g.beginPath(); g.arc(-side * 14, -70, 40, 0, 7); g.fill(); rr(-side * 14 - 50, -22, 100, 132, 36, rgb(col)); g.shadowColor = C.orange; g.shadowBlur = 30; g.fillStyle = C.orange; g.beginPath(); g.arc(side * 62, 14, 24, 0, 7); g.fill(); g.shadowBlur = 0; text(cap, 0, 160, 30, '#22262f', {weight: 700}); g.restore(); }
+
+// ---- the frame around every scene
+function bloom() { gg.clearRect(0, 0, W / 4, H / 4); gg.drawImage(cv, 0, 0, W / 4, H / 4); g.save(); g.globalCompositeOperation = 'lighter'; g.filter = 'blur(22px)'; g.globalAlpha = .55; g.drawImage(glow, 0, 0, W, H); g.restore(); }
+function finish(s, t, T) {
+  const v = g.createRadialGradient(W / 2, H / 2, H * .35, W / 2, H / 2, H * .95); v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,.62)'); g.fillStyle = v; g.fillRect(0, 0, W, H);
+  g.fillStyle = 'rgba(255,255,255,.035)'; for (let k = 0; k < 900; k++) g.fillRect(rnd(k + T * 61) * W, rnd(k * 3 + T * 17) * H, 2, 2);
+  text('cohort', 64, 62, 30, C.ink, {align: 'left', weight: 800}); text(s.title, 178, 64, 24, C.dim, {align: 'left'}); text('virtax hackathon', W - 64, 64, 22, C.dim, {align: 'right'});
+  g.fillStyle = 'rgba(255,255,255,.08)'; g.fillRect(0, H - 6, W, 6); g.fillStyle = C.blue; g.fillRect(0, H - 6, W * clamp(T / TOTAL), 6);
+  // the words being said: the sentence, lit as far as it has been spoken
+  const parts = s.text.match(/[^.?!]+[.?!]+/g) || [s.text]; let acc = 0, cur = parts[0], a0 = 0, a1 = s.dur;
+  for (const p of parts) { const a = s.dur * acc / s.text.length * .985; if (t >= a - .05) { cur = p; a0 = a; a1 = s.dur * (acc + p.length) / s.text.length * .985; } acc += p.length; }
+  cur = cur.trim(); const al = clamp(Math.min((t - a0) * 5 + .3, (s.dur + PAD - t) * 4)); g.save(); g.globalAlpha = al; g.font = `600 38px ${SANS}`; const full = g.measureText(cur).width, x0 = W / 2 - full / 2;
+  rr(x0 - 34, 954, full + 68, 70, 18, 'rgba(4,7,14,.78)'); g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillStyle = 'rgba(244,246,251,.45)'; g.fillText(cur, x0, 990);
+  const said = cur.slice(0, Math.ceil(cur.length * clamp((t - a0) / Math.max(a1 - a0, .1) * 1.04))); g.fillStyle = C.ink; g.fillText(said, x0, 990); g.restore();
+}
+
+// ---- the scenes. Each: world(s,t,T) draws the 3D world, words(s,t,T) what lies on top
+const S = {
+  s1: {title: 'the problem',
+    q(s) { return {a: cue(s, 'In the first picture', 1.0), th: cue(s, 'By the time', -.7), b: cue(s, 'he has already', 1.0), both: cue(s, 'Put the pictures', .1), never: cue(s, 'That moment', .15)}; },
+    world(s, t, T) { const q = this.q(s), A = [-2.4, 0, 0], B = [2.4, 0, 0];
+      orbit([0, .9, 0], lerp(9.5, 7.6, ease(t / s.dur)), -.5 + t * .045, lerp(3.4, 2.5, ease(t / s.dur)), 40); floor(RGB.blue);
+      const u = ease(span(t, q.th, 1.5)), ballP = arc(add(A, [.55, 1.0, 0]), add(B, [-.55, 1.0, 0]), u, 1.7);
+      const draw = (c, col, name) => { disc([c[0], .012, c[2]], .75, 'rgba(0,0,0,.45)'); box(c, .85, 1.15, .5, col); const h = P(add(c, [0, 1.55, 0])); if (h) { g.fillStyle = rgb(col, 1.1); g.beginPath(); g.arc(h[0], h[1], .34 * h[3], 0, 7); g.fill(); } label(add(c, [0, 2.3, 0]), name, 50, C.ink, {weight: 700}); };
+      const first = Math.hypot(...sub(A, CAM.pos)) > Math.hypot(...sub(B, CAM.pos)); if (first) { draw(A, RGB.blue, 'Alice'); draw(B, RGB.green, 'Bob'); } else { draw(B, RGB.green, 'Bob'); draw(A, RGB.blue, 'Alice'); }
+      for (let k = 1; k < 9; k++) { const v = u - k * .025; if (u > 0 && u < 1 && v > 0) orb(arc(add(A, [.55, 1.0, 0]), add(B, [-.55, 1.0, 0]), v, 1.7), .13, RGB.orange, .25 * (1 - k / 9)); }
+      orb(ballP, .2, RGB.orange, 1);
+    },
+    words(s, t, T) { const q = this.q(s); white(span(t, q.a, .55)); white(span(t, q.b, .55)); const m = ease(span(t, q.both, .9));
+      if (m > 0) { g.fillStyle = `rgba(4,6,12,${m * .72})`; g.fillRect(0, 0, W, H); }
+      polaroid(lerp(330, 720, m), lerp(800, 500, m), lerp(.5, 1, m), -.07, RGB.blue, 1, 'Alice: has the ball', span(t, q.a + .3, .5));
+      polaroid(lerp(1590, 1200, m), lerp(800, 500, m), lerp(.5, 1, m), .07, RGB.green, -1, 'Bob: has the ball', span(t, q.b + .3, .5));
+      pill('one ball · two places', 960, 190, RGB.yellow, span(t, q.both + 1.1, .5), 40);
+      kin('This moment never happened.', 960, 850, 76, C.red, t, q.never, {glow: 'rgba(255,94,92,.6)'});
+    }},
+  s2: {title: 'the problem, measured',
+    q(s) { const seq = cue(s, 'Save them one after another', .2); return {one: cue(s, 'Virtax can freeze one', .3), many: cue(s, 'But real systems', 0), seq, at: [seq + .3, seq + 1.5, seq + 2.7], forty: cue(s, 'Forty tries', .1), hund: cue(s, 'each with hundreds', 0)}; },
+    world(s, t, T) { const q = this.q(s); orbit([0, 1.6, 0], lerp(13, 11.5, ease(t / s.dur)), .35 + t * .03, lerp(5.6, 4.8, ease(t / s.dur)), 40); floor(RGB.blue);
+      const solo = t < q.many ? span(t, q.one, .35) * (1 - span(t, q.one + 2.4, .4)) : 0, fz = i => Math.max(i === 1 ? solo : 0, span(t, q.at[i], .3) * (1 - span(t, q.at[i] + .75, .35)));
+      for (const i of order()) { machine(i, T, fz(i)); const gp = span(t, q.at[i] + .3, .8); if (gp > 0) machine(i, T, 0, {ghost: out(gp) * .9 * (1 - span(t, q.forty - .3, .4)), lift: 1.9 + out(gp) * .4}); shock(M[i], span(t, q.at[i], .9), RGB.white); }
+      shock(M[1], span(t, q.one, .9), RGB.ice); traffic(T, span(t, q.many - .4, .8) * (1 - span(t, q.forty, .6) * .6));
+    },
+    words(s, t, T) { const q = this.q(s); for (let i = 0; i < 3; i++) white(span(t, q.at[i], .4));
+      kin('one machine: saved perfectly', 960, 210, 54, C.green, t, q.one + .9, {until: q.many - .2, weight: 700});
+      const dk = span(t, q.forty - .2, .5); if (dk > 0) { g.fillStyle = `rgba(4,6,12,${dk * .68})`; g.fillRect(0, 0, W, H); }
+      const w = q.seq + 3.7; kin('received, but never sent', 960, 720, 40, C.dim, t, w, {weight: 600});
+      pill('n0 → n1   13', 600, 800, RGB.red, span(t, w + .2, .5), 34); pill('n0 → n2   391', 960, 800, RGB.red, span(t, w + .45, .5), 34); pill('n1 → n2   47', 1320, 800, RGB.red, span(t, w + .7, .5), 34);
+      count('0 / 40', 960, 230, 170, C.red, t, q.forty, {glow: 'rgba(255,94,92,.55)'}); kin('snapshots correct, taken one by one', 960, 345, 40, C.ink, t, q.forty + .35, {weight: 600});
+      kin('113 to 574 messages per snapshot came from nowhere', 960, 890, 38, C.ink, t, q.hund, {weight: 700, gap: .06});
+    }},
+  s3: {title: 'the usual fix',
+    q(s) { return {pa: cue(s, 'pause every machine', .1), sv: cue(s, 'save them all', .1), works: cue(s, 'It works', .1), crash: cue(s, 'So we crashed', .55), later: cue(s, 'Twenty seconds later', 0), nobody: cue(s, 'Nobody owns', .1)}; },
+    world(s, t, T) { const q = this.q(s), dead = span(t, q.crash, .5), fz = span(t, q.pa + .35, .35); orbit([0, 1.6, 0], lerp(10.5, 12, ease(span(t, q.crash, 4))), -.3 + t * .028, 4.4, 42); floor(dead > 0 ? RGB.red : RGB.yellow);
+      const sp = [0, 4.3 - dead * dead * 5.5, 0]; for (let i = 0; i < 3; i++) if (dead < .3) seg(add(sp, [0, .3, 0]), add(M[i], [0, TOP + .15, 0]), rgb(RGB.yellow, 1, .5 * (1 - dead * 3)), 2.5);
+      if (t > q.pa && t < q.pa + .5) for (let i = 0; i < 3; i++) orb(arc(add(sp, [0, .3, 0]), add(M[i], [0, TOP, 0]), span(t, q.pa, .45), 0), .14, RGB.ice);
+      for (const i of order()) { machine(i, T, fz); shock(M[i], span(t, q.pa + .35, .9), RGB.ice); }
+      const ft = Math.min(t, q.pa + .4); traffic(ft, 1 - fz * .35); snow(T, fz * .8);
+      if (sp[1] > -.5) { g.save(); g.translate(Math.sin(t * 80) * (dead > 0 && dead < 1 ? 5 : 0), 0); box(sp, 1.5, .7, 1.5, dead > 0 ? [90, 34, 36] : [84, 70, 30], {edge: rgb(dead > 0 ? RGB.red : RGB.yellow)}); g.restore(); label(add(sp, [0, 1.25, 0]), dead > 0 ? 'crashed' : 'backup script', 44, dead > 0 ? C.red : C.yellow, {weight: 700}); }
+      if (dead > 0) for (let k = 0; k < 26; k++) { const a = rnd(k) * 6.28, v = .6 + rnd(k + 3) * 2.2, tt = (t - q.crash); orb([Math.cos(a) * v * tt, 4.3 + (rnd(k + 7) * 3 - 1) * tt - 3.2 * tt * tt, Math.sin(a) * v * tt], .05, RGB.red, clamp(1.4 - tt)); }
+    },
+    words(s, t, T) { const q = this.q(s); pill('consistent · 60 / 60', 960, 210, RGB.green, span(t, q.works, .4) * (1 - span(t, q.crash - .2, .3)), 36);
+      white(span(t, q.crash, .5));
+      const secs = Math.round(20 * ease(span(t, q.later - 1.7, 2.3))); if (t > q.later - 1.7) { text(secs + ' s', 960, 760, 150, C.red, {weight: 800, a: span(t, q.later - 1.7, .4), glow: 'rgba(255,94,92,.5)'}); kin('3 of 3 machines still frozen', 960, 880, 44, C.ink, t, q.later + .9, {weight: 700}); }
+      kin('Nobody owns the pause.', 960, 215, 84, C.red, t, q.nobody, {glow: 'rgba(255,94,92,.6)'});
+    }},
+  s4: {title: 'the change to virtax',
+    q(s) { const hold = cue(s, 'And nobody moves', .1); return {cmd: cue(s, 'One new command', .2), first: cue(s, 'First', .1), then: cue(s, 'Then they freeze', .25), hold, thaw: hold + 3.4, all: cue(s, 'It is all or nothing', .1), either: cue(s, 'Either every snapshot', .1), none: cue(s, 'or none is', 0)}; },
+    world(s, t, T) { const q = this.q(s), fz = span(t, q.then, .22) * (1 - span(t, q.thaw, .35)); orbit([0, 1.1, 0], lerp(12.5, 8.8, ease(span(t, q.first - 1, 6))), 2.4 + t * .05, lerp(5.2, 3.3, ease(span(t, q.first - 1, 6))), 40); floor(RGB.green);
+      const ring = span(t, q.first - .3, .8); disc([0, .02, 0], 4.1, null, rgb(fz > .5 ? RGB.ice : RGB.green, 1, ring * (.55 + .25 * Math.sin(T * 4))), 5);
+      shock([0, 0, 0], span(t, q.then, 1.1), RGB.ice); shock([0, 0, 0], span(t, q.thaw, 1.1), RGB.green);
+      const dur = [1.3, 1.9, 3.0];
+      for (const i of order()) { machine(i, T, fz, {acc: RGB.green}); const sp = clamp((t - q.then - .5) / dur[i]); if (fz > .5 && sp > 0) { box(add(M[i], [0, TOP + 1.05, 0]), 1.3, .12, .12, [40, 52, 80], {flat: 1}); box(add(M[i], [-.65 * (1 - sp), TOP + 1.05, 0]), 1.3 * sp, .13, .13, sp >= 1 ? RGB.green : RGB.ice, {flat: 1}); }
+        const rp = span(t, q.first + .35 + i * .45, .3) * (1 - span(t, q.then, .2)); if (rp > 0) orb(add(M[i], [0, TOP + 1.1, 0]), .22 * rp, RGB.green, 1); }
+      const ft = t < q.then ? t : t < q.thaw ? q.then : q.then + (t - q.thaw); traffic(ft, 1); snow(T, fz * .9);
+    },
+    words(s, t, T) { const q = this.q(s), a = span(t, q.cmd - .3, .4) * (1 - span(t, q.first - .2, .4)); white(span(t, q.then, .5)); if (a > 0) { glass(330, 150, 1260, 150, a); g.save(); g.globalAlpha = a; const cmd = '$ vx machine capture-together mch_efc7… mch_e2ea… mch_8b34…'; const n = Math.floor(clamp((t - q.cmd) / 1.5) * cmd.length); text(cmd.slice(0, n) + (n < cmd.length ? '▌' : ''), 380, 226, 38, C.green, {align: 'left', font: MONO, glow: 'rgba(69,224,122,.5)'}); g.restore(); }
+      kin('1 · Everyone ready?', 960, 160, 64, C.green, t, q.first, {until: q.then - .15}); kin('2 · Freeze together', 960, 160, 64, C.ice, t, q.then + .05, {until: q.hold - .15, glow: 'rgba(180,219,255,.6)'}); kin('3 · Nobody moves until the last is saved', 960, 160, 58, C.ink, t, q.hold, {until: q.all - .2, gap: .07});
+      const p = span(t, q.all, .5); if (p > 0) { g.fillStyle = `rgba(4,6,12,${p * .78})`; g.fillRect(0, 0, W, H); kin('All or nothing', 960, 330, 130, C.ink, t, q.all, {glow: 'rgba(120,170,255,.5)'});
+        const row = (x, m, at, cap, never) => { const k = span(t, at, .4); if (k <= 0) return; m.forEach((v, i) => mark(x - 80 + i * 80, 560, 2.3, v, span(t, at + i * .08, .4))); if (never) { g.save(); g.strokeStyle = C.ink; g.lineWidth = 7; g.lineCap = 'round'; g.beginPath(); g.moveTo(x - 140, 560); g.lineTo(x - 140 + 280 * out(span(t, at + .3, .3)), 560); g.stroke(); g.restore(); } text(cap, x, 650, 34, never ? C.red : C.dim, {a: span(t, at + .2, .3), weight: 600}); };
+        row(520, [1, 1, 1], q.either, 'all made'); row(960, [0, 0, 0], q.none, 'none made'); row(1400, [1, 0, 1], q.none + .35, 'never', true); }
+    }},
+  s4b: {title: 'the real run',
+    world(s, t, T) { orbit([0, 1.1, 0], 10, 3.2 + t * .02, 3.4, 40); floor(RGB.green); for (const i of order()) machine(i, T, 0, {acc: RGB.green}); traffic(T, .8); g.fillStyle = 'rgba(4,6,12,.55)'; g.fillRect(0, 0, W, H); },
+    words(s, t, T) { const L = [
+        [cue(s, 'One command', 0), '$ vx machine capture-together mch_efc7b677… mch_e2ea4acf… mch_8b346272… --name before-migration', C.green, 1],
+        [cue(s, 'Three snapshots', -.3), '$ vx point get pnt_3906a1b416014add30dc', C.green, 1], [cue(s, 'Three snapshots', .5), '           ID: pnt_3906a1b416014add30dc', C.ink, 0], [cue(s, 'Three snapshots', .6), '        Ready: yes', C.ink, 0],
+        [cue(s, 'each one names', 0), 'Captured with: pnt_0ad10823ef5e14d20ccd, pnt_5afca0bfee9a87ae222b', C.yellow, 0],
+        [cue(s, 'Then our checker', 0), '$ python3 oracle/cut.py run --mode one-by-one --trials 1', C.green, 1],
+        [cue(s, 'One by one', -.2), '{"mode": "one-by-one", "consistent": false, "orphans": {"n0->n1": 13, "n0->n2": 391, "n1->n2": 47}, "orphan_frames": 451, …}', C.red, 0],
+        [cue(s, 'One by one', 1.6), '$ python3 oracle/cut.py run --mode together --trials 1', C.green, 1], [cue(s, 'Together', -.1), '{"mode": "together", "consistent": true, "orphans": {}, "orphan_frames": 0, …}', C.green, 0]];
+      const sc = lerp(.96, 1, out(span(t, 0, 1))); g.save(); g.translate(W / 2, H / 2); g.scale(sc, sc); g.translate(-W / 2, -H / 2); glass(110, 130, 1700, 780, span(t, 0, .4));
+      g.fillStyle = C.red; g.beginPath(); g.arc(150, 168, 8, 0, 7); g.fill(); g.fillStyle = C.yellow; g.beginPath(); g.arc(178, 168, 8, 0, 7); g.fill(); g.fillStyle = C.green; g.beginPath(); g.arc(206, 168, 8, 0, 7); g.fill();
+      text('real output of the test cluster, replayed', 1770, 170, 22, C.dim, {align: 'right'});
+      L.forEach(([at, str, color, typed], i) => { if (t < at) return; const n = typed ? Math.floor(clamp((t - at) / .9) * str.length) : str.length; text(str.slice(0, n), 150, 250 + i * 70, 24.5, color, {align: 'left', font: MONO, a: typed ? 1 : span(t, at, .25), glow: color === C.red ? 'rgba(255,94,92,.5)' : i === 8 ? 'rgba(69,224,122,.6)' : null}); });
+      g.restore(); count('451', 1590, 790, 110, C.red, t, cue(s, 'four hundred', 0), {glow: 'rgba(255,94,92,.6)', a: 1 - span(t, cue(s, 'Together', -.3), .3)}); count('0', 1590, 790, 150, C.green, t, cue(s, 'zero', 0), {glow: 'rgba(69,224,122,.7)'});
+    }},
+  s5: {title: 'the result',
+    world(s, t, T) { orbit([0, 1.1, 0], 11.5, 4 + t * .05, 4.2, 40); floor(RGB.green); for (const i of order()) machine(i, T, 0, {acc: RGB.green}); traffic(T, .9); g.fillStyle = 'rgba(4,6,12,.66)'; g.fillRect(0, 0, W, H); },
+    words(s, t, T) { const n = Math.round(200 * ease(span(t, .3, 1.9))), ms = cue(s, 'And each machine', .2), o = cue(s, 'Done from outside', .2);
+      text(n + ' / 200', 960, 270, 210, C.green, {weight: 800, a: span(t, .2, .4), glow: 'rgba(69,224,122,.6)'}); kin('correct snapshots · every machine frozen at the same moment', 960, 410, 38, C.ink, t, 1.3, {weight: 600, gap: .05});
+      const x0 = 560, full = 1000, p1 = outQ(span(t, ms, .7)), p2 = outQ(span(t, o, 1.2));
+      if (span(t, ms - .2, .3) > 0) { text('capture-together', x0 - 30, 590, 34, C.ink, {align: 'right', weight: 700, a: span(t, ms - .2, .3)}); g.save(); g.shadowColor = C.green; g.shadowBlur = 30; rr(x0, 566, Math.max(full * 50 / 1202 * p1, 6), 48, 10, C.green); g.restore(); text('50 ms', x0 + full * 50 / 1202 + 26, 590, 44, C.green, {align: 'left', weight: 800, a: p1}); text('a blink', x0 + full * 50 / 1202 + 190, 592, 32, C.dim, {align: 'left', a: span(t, cue(s, 'A blink', 0), .3)}); }
+      if (p2 > 0) { text('pause-all, from outside', x0 - 30, 730, 34, C.ink, {align: 'right', weight: 700, a: p2}); g.save(); g.shadowColor = C.orange; g.shadowBlur = 30; rr(x0, 706, full * p2, 48, 10, C.orange); g.restore(); text(Math.round(1202 * p2).toLocaleString('en-US') + ' ms', x0 + full * p2 + 26, 730, 44, C.orange, {align: 'left', weight: 800, a: p2}); }
+      text('median time a machine is held · three machines · one laptop', 960, 850, 26, C.dim, {a: span(t, ms + .6, .5)});
+    }},
+  s6: {title: 'is it luck?',
+    world(s, t, T) { orbit([0, 1.1, 0], 11.5, 4.7 + t * .04, 4.2, 40); floor(RGB.orange); for (const i of order()) machine(i, T, 0, {acc: i === 0 ? RGB.orange : RGB.green}); traffic(T, .8); g.fillStyle = 'rgba(4,6,12,.74)'; g.fillRect(0, 0, W, H); },
+    words(s, t, T) { const wa = cue(s, 'With our change', .1), oa = cue(s, 'Switch our safety step off', .1), slow = cue(s, 'we made one machine slow', .2), x0 = 420, x1 = 1700, X = ms => x0 + (x1 - x0) * ms / 2000;
+      kin('One machine is frozen 1 second late, on purpose', 960, 165, 48, C.ink, t, slow, {gap: .06});
+      const panel = (y, title, bars, at, verdict, vc, note, gap) => { if (span(t, at - .2, .3) <= 0) return; const p = span(t, at, 2.2), now = p * 2000; g.save(); g.globalAlpha = span(t, at - .2, .3);
+        text(title, x0 - 180, y - 34, 34, C.ink, {align: 'left', weight: 800}); for (let ms = 0; ms <= 2000; ms += 500) { g.fillStyle = 'rgba(150,170,210,.18)'; g.fillRect(X(ms), y, 2, 170); text(ms + ' ms', X(ms), y + 194, 22, C.dim); }
+        if (gap && now > gap[0]) { g.fillStyle = rgb(gap[2], 1, .2); g.fillRect(X(gap[0]), y, X(Math.min(now, gap[1])) - X(gap[0]), 170); }
+        bars.forEach(([name, a, b, late], i) => { const yy = y + 32 + i * 53; text(name, x0 - 24, yy, 28, late ? C.orange : C.ink, {align: 'right', weight: 700}); if (now > a) { g.save(); g.shadowColor = late ? C.orange : C.ice; g.shadowBlur = 18; rr(X(a), yy - 15, Math.max(X(Math.min(now, b)) - X(a), 5), 30, 8, late ? C.orange : C.ice); g.restore(); } });
+        if (p < 1) { g.fillStyle = C.ink; g.fillRect(X(now), y - 8, 3, 186); } g.restore(); pill(verdict, 1480, y - 36, vc, span(t, at + 2.3, .4), 30); text(note, x0 - 180, y + 240, 27, C.dim, {align: 'left', a: span(t, at + 2.3, .4)}); };
+      panel(290, 'With capture-together', [['n1', 0, 1090], ['n2', 0, 1134], ['n0 · late', 1013, 1090, 1]], wa, '40 / 40 correct', RGB.green, 'the others stay frozen until the late one is saved', [1013, 1090, RGB.green]);
+      panel(620, 'Safety step switched off', [['n1', 0, 42], ['n2', 0, 57], ['n0 · late', 1006, 1871, 1]], oa, '0 / 31 at the same moment', RGB.red, 'the others run ahead for a full second · 12 snapshots held messages from nowhere', [57, 1006, RGB.red]);
+    }},
+  s7: {title: 'breaking it',
+    q(s) { return {kill: cue(s, 'We killed machines', .35), re: cue(s, 'We restarted', .35), n45: cue(s, 'Forty-five attacks', .1), every: cue(s, 'Every single time', .1), half: cue(s, 'Never half', 0), back: cue(s, 'And every machine came back', .2)}; },
+    world(s, t, T) { const q = this.q(s), fz = span(t, .5, .3) * (1 - span(t, q.back, .4)), dead = span(t, q.kill, .25) * (1 - span(t, q.back, .3)); const jolt = (t > q.kill && t < q.kill + .4) || (t > q.re && t < q.re + .4) ? Math.sin(t * 70) * .12 : 0;
+      orbit([jolt + 1.6, 1.2, 0], lerp(10, 11.5, ease(t / s.dur)), 5.6 + t * .04, 4.0 + jolt, 42); floor(dead > .5 ? RGB.red : RGB.green); disc([0, .02, 0], 4.1, null, rgb(fz > .5 ? RGB.ice : RGB.green, 1, .5), 5);
+      for (const i of order()) machine(i, T, i === 0 ? fz * (1 - dead) : fz, {dead: i === 0 && dead > .5, acc: RGB.green}); shock(M[0], span(t, q.kill, .8), RGB.red); shock([0, 0, 0], span(t, q.re, .9), RGB.red); shock([0, 0, 0], span(t, q.back, 1.1), RGB.green);
+      if (t > q.kill - .12 && t < q.kill + .25) { let a = add(M[0], [.4, 7, .2]); for (let k = 0; k < 7; k++) { const b = add(M[0], [(rnd(k + 40) - .5) * 1.2 * (1 - k / 7), 7 - (k + 1), (rnd(k + 60) - .5) * .8]); seg(a, b, C.yellow, 7); a = b; } }
+      const ft = Math.min(t, .6) + Math.max(0, t - q.back); traffic(ft, 1); snow(T, fz * .8);
+    },
+    words(s, t, T) { const q = this.q(s); white(span(t, q.kill, .45)); white(span(t, q.re, .45));
+      kin('worker restarted, mid-freeze', 560, 200, 44, C.red, t, q.re, {until: q.n45 - .2, weight: 700}); kin('machine killed, mid-snapshot', 560, 200, 44, C.red, t, q.kill, {until: q.re - .2, weight: 700});
+      glass(1250, 180, 560, 520, span(t, q.n45 - .3, .4)); const shown = Math.floor(45 * ease(span(t, q.n45, 2.6)));
+      if (t > q.n45 - .3) { for (let k = 0; k < 45; k++) { const cx = 1322 + (k % 9) * 52, cy = 250 + Math.floor(k / 9) * 52; if (k < shown) mark(cx, cy, 1.25, true, 1); else { g.beginPath(); g.arc(cx, cy, 15, 0, 7); g.strokeStyle = 'rgba(150,170,210,.3)'; g.lineWidth = 2; g.stroke(); } } text(shown + ' / 45', 1530, 560, 84, C.ink, {weight: 800}); text('attacks survived', 1530, 640, 30, C.dim); }
+      pill('all good   or   all cancelled', 640, 800, RGB.green, span(t, q.every + .6, .45), 42); pill('never half', 640, 890, RGB.yellow, span(t, q.half, .4), 34);
+      kin('back running, on their own', 640, 200, 50, C.green, t, q.back + .5, {weight: 700, glow: 'rgba(69,224,122,.5)'});
+    }},
+  s8: {title: 'open source',
+    world(s, t, T) { orbit([0, 1.4, 0], lerp(9, 17, ease(t / (s.dur + 1))), 6.2 + t * .06, lerp(3.4, 8, ease(t / (s.dur + 1))), 40); floor(RGB.blue); disc([0, .02, 0], 4.1, null, rgb(RGB.green, 1, .6), 5); for (const i of order()) machine(i, T, 0, {acc: RGB.green}); traffic(T, 1); g.fillStyle = `rgba(4,6,12,${.5 * span(t, .2, 1)})`; g.fillRect(0, 0, W, H); },
+    words(s, t, T) { kin('cohort', 960, 300, 230, C.ink, t, cue(s, 'Cohort', -.1), {glow: 'rgba(120,170,255,.6)'}); kin('one owner for a snapshot of many machines', 960, 450, 48, C.ice, t, cue(s, 'one owner', -.1), {weight: 600, gap: .08});
+      const a = span(t, cue(s, 'one script', -.2), .4) * (1 - span(t, cue(s, 'Cohort', -.4), .3)); if (a > 0) { glass(360, 250, 1200, 170, a); g.save(); g.globalAlpha = a; text('$ python3 oracle/verify.py', 410, 305, 32, C.green, {align: 'left', font: MONO}); text('656 cuts worked out again from their counters, 0 differences', 410, 365, 30, C.ink, {align: 'left', font: MONO}); g.restore(); }
+      text(REPO, 960, 640, 44, C.blue, {a: span(t, cue(s, 'Built on virtax', -.6), .5), weight: 800, glow: 'rgba(76,157,240,.5)'}); text('built on virtax by @boxd_sh  ·  open source  ·  every number measured, on one laptop', 960, 740, 28, C.dim, {a: span(t, cue(s, 'Built on virtax', 0), .5)});
+    }},
+};
+let REPO = 'github.com/abhay-codes07/cohort';
+function render(T) {
+  let s = SC[0]; for (const x of SC) if (T >= x.start) s = x; const t = T - s.start, sc = S[s.id]; s.title = sc.title;
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.filter = 'none';
+  sc.world(s, t, T); bloom(); sc.words(s, t, T); finish(s, t, T);
+  const edge = Math.min(t + .12, s.dur + PAD - t); if (edge < .28) { g.fillStyle = `rgba(4,6,12,${1 - edge / .28})`; g.fillRect(0, 0, W, H); }   // a dip to black between scenes
+  if (T < .6) { g.fillStyle = `rgba(4,6,12,${1 - T / .6})`; g.fillRect(0, 0, W, H); } if (T > TOTAL - .8) { g.fillStyle = `rgba(4,6,12,${clamp((T - TOTAL + .8) / .8)})`; g.fillRect(0, 0, W, H); }
+}
+// the sounds: when, and which
+function events() { const e = [], at = (s, k, x, v = 1) => e.push({t: +(s.start + x).toFixed(3), kind: k, v}); for (const s of SC) { const q = S[s.id].q ? S[s.id].q(s) : {}; at(s, 'whoosh', -.25, .7);
+    if (s.id === 's1') { at(s, 'shutter', q.a); at(s, 'shutter', q.b); at(s, 'hit', q.never, .9); }
+    if (s.id === 's2') { at(s, 'freeze', q.one, .6); q.at.forEach(x => at(s, 'shutter', x)); at(s, 'hit', q.forty); at(s, 'bad', q.seq + 3.9, .6); }
+    if (s.id === 's3') { at(s, 'freeze', q.pa + .35); at(s, 'good', q.works, .5); at(s, 'crash', q.crash); at(s, 'hit', q.nobody, .9); for (let k = 0; k < 8; k++) at(s, 'tick', q.later - 1.7 + k * .28, .5); }
+    if (s.id === 's4') { for (let k = 0; k < 14; k++) at(s, 'key', q.cmd + k * .105, .35); for (let i = 0; i < 3; i++) at(s, 'blip', q.first + .35 + i * .45, .6); at(s, 'freeze', q.then); at(s, 'good', q.thaw, .8); at(s, 'hit', q.all, .8); }
+    if (s.id === 's4b') { for (const [ph, d] of [['One command', 0], ['Three snapshots', -.3], ['Then our checker', 0], ['One by one', 1.6]]) for (let k = 0; k < 8; k++) at(s, 'key', cue(s, ph, d) + k * .105, .35); at(s, 'bad', cue(s, 'four hundred', 0), .7); at(s, 'good', cue(s, 'zero', 0)); }
+    if (s.id === 's5') { at(s, 'rise', .3, .7); at(s, 'hit', 2.1, .8); at(s, 'blip', cue(s, 'And each machine', .2), .6); }
+    if (s.id === 's6') { at(s, 'good', cue(s, 'With our change', 2.4), .7); at(s, 'bad', cue(s, 'Switch our safety step off', 2.4), .8); }
+    if (s.id === 's7') { at(s, 'freeze', .5, .6); at(s, 'crash', q.kill); at(s, 'crash', q.re, .8); at(s, 'rise', q.n45, .6); at(s, 'good', q.every + .6); at(s, 'good', q.back, .8); }
+    if (s.id === 's8') { at(s, 'hit', cue(s, 'Cohort', -.1)); }
+  } return e; }
+</script></body></html>

@@ -1,0 +1,47 @@
+[
+ {
+  "id": "s1",
+  "text": "Imagine taking a group photo, but one person at a time. In the first picture, Alice is still holding the ball. By the time you photograph Bob, he has already caught it. Put the pictures together, and the ball is in two places at once. That moment never happened.",
+  "dur": 16.33
+ },
+ {
+  "id": "s2",
+  "text": "That is what happens when you save servers one by one. Virtax can freeze one machine and save it perfectly. But real systems are many machines, talking to each other all the time. Save them one after another, and the saved copies disagree. We measured it. Forty tries, forty broken snapshots, each with hundreds of messages that were received, but never sent.",
+  "dur": 23.8
+ },
+ {
+  "id": "s3",
+  "text": "The usual fix is done from outside: pause every machine, save them all, then un-pause. It works. But now a script holds your whole system frozen. So we crashed that script. Twenty seconds later, all three machines were still frozen. Nobody owns the pause.",
+  "dur": 16.74
+ },
+ {
+  "id": "s4",
+  "text": "So we changed virtax itself. One new command: capture together. First, every machine waits until all of them are ready. Then they freeze together. And nobody moves again until the last one is saved. It is all or nothing. Either every snapshot is made, or none is.",
+  "dur": 17.79
+ },
+ {
+  "id": "s4b",
+  "text": "Here it is for real, on our test cluster. One command. Three snapshots, and each one names the other two. Then our checker starts the saved copies again, and counts. One by one: four hundred fifty-one messages from nowhere. Together: zero.",
+  "dur": 16.35
+ },
+ {
+  "id": "s5",
+  "text": "The result: two hundred tries, two hundred correct snapshots. And each machine is paused for about fifty milliseconds. A blink. Done from outside, the same group was held for over a second.",
+  "dur": 12.88
+ },
+ {
+  "id": "s6",
+  "text": "Is that just luck? To find out, we made one machine slow on purpose: a full second late. With our change, the others simply wait for it. Forty out of forty correct. Switch our safety step off, and the others run ahead. Not a single snapshot was taken at the same moment.",
+  "dur": 16.82
+ },
+ {
+  "id": "s7",
+  "text": "Then we tried to break it. We killed machines in the middle of a snapshot. We restarted virtax's own worker during the freeze. Forty-five attacks. Every single time, the snapshots were all good, or all cancelled. Never half. And every machine came back to life on its own.",
+  "dur": 17.74
+ },
+ {
+  "id": "s8",
+  "text": "It is all open source, and one script re-checks every number from the raw data. Cohort: one owner for a snapshot of many machines. Built on virtax, by boxd.",
+  "dur": 11.21
+ }
+]
