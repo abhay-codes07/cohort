@@ -235,7 +235,8 @@ Tests in the fork:
 |---|---|
 | The change: all-or-nothing, ready together, fail together, the worker's word, refusal below rules 16 | 13 |
 | The fork against stock 0.1.27, change by change, on two logs of about 3,800 changes at rules 15, then the raise to 16 | 3 |
-| The worker's meeting: nobody goes on before all came, one outcome for all, the bounded wait, a work dropped mid-wait, a wait ended by the cluster | 6 |
+| The worker's meeting: nobody goes on before all came, one outcome for all, the bounded wait, a work dropped mid-wait, a wait ended by the cluster, a work that comes after the meeting ended | 7 |
+| Mutants: the new code broken on purpose, one promise at a time (`fork/mutants.py`, run on a GitHub runner, `results/mutants.jsonl`) | 18 made, 16 caught by the tests. One of them found a gap in the worker's tests, closed by a seventh test. The two not caught, `ready-alone-2` and `apart-of-a-ready-point`, each remove a second guard that no test reaches |
 | virtax's own cluster suite on the fork | upstream's: 1,275 of 1,276 library tests passed on the full run; the one that failed, a limit on reads when points settle, was fixed and passes |
 
 The second row is what makes the fork safe to roll out node by node: below the raise it leaves, after every
@@ -269,7 +270,7 @@ bash oracle/battery.sh                                     # everything in this 
 |---|---|
 | What does it do with virtax? | The fork's `CAPTURE-TOGETHER.md`; `cluster/src/apply/together.rs`; `worker/bin/src/work/together.rs` |
 | How hard was it? | A new kind of change at a new rules number, with replay against stock: `cluster/tests/sixteenth_replay.rs`. The two-meeting protocol and its failure paths: `work.rs`, `held_still` |
-| How well is it built? | `cluster/src/apply/point_tests/together_tests.rs` (13), the worker's six tests, `fork/mutants.py`, `oracle/test_check.py`, `oracle/verify.py`, CI in both repositories |
+| How well is it built? | `cluster/src/apply/point_tests/together_tests.rs` (13), the worker's seven tests, `fork/mutants.py`, `oracle/test_check.py`, `oracle/verify.py`, CI in both repositories |
 | Is a number in this README real? | `results/*.jsonl` hold the raw counters and timelines of every cut; `python3 oracle/verify.py` recomputes them |
 | What is new, and when was it made? | All of it, during the hackathon. Group snapshots are old (VMware and Hyper-V have them; Chandy and Lamport, 1985). Other entries take consistent cuts of virtax machines from outside, with pause-all. New here: the group capture as one change inside virtax's own log and worker, with a hold the worker owns, and the measurements of what that buys and what it does not |
 
