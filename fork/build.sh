@@ -10,6 +10,8 @@ cd "$SRC"
 export PATH="$HOME/.cargo/bin:$PATH"
 if [ ! -f "$HOME/.virtax-setup-done" ]; then
   ./setup --release --without-go-modules
+  # The worker's image code is Go: its modules are fetched once, from the public proxy.
+  ./setup --go-modules
   touch "$HOME/.virtax-setup-done"
 fi
 # A release build as upstream makes it (fat LTO, one codegen unit) needs more memory than a 16 GB laptop has
